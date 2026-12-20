@@ -164,7 +164,6 @@ export {
   BROWSER_VIEW_RESTORE_BOOTSTRAP_URL,
   LOCAL_MEDIA_PREVIEW_SCHEME,
   BROWSER_VIEW_DRAFT_SESSION_ID,
-
   BROWSER_LOCAL_PREVIEW_SCHEME,
   browserPreviewSourceUrl,
   DesktopCommandIds,
@@ -194,6 +193,8 @@ export {
   sanitizeTelemetryErrorMessage,
   sanitizeTelemetrySkillName,
   sanitizeTelemetryEventDetail,
+  normalizeToolErrorCode,
+  sanitizeToolErrorCode,
 } from "./telemetry.js";
 export type {
   RedactTelemetryTextOptions,
@@ -235,6 +236,9 @@ export type {
   ChromeBrowserDataImportError,
   ChromeBrowserDataImportOptions,
   ChromeBrowserDataImportResult,
+  ChromeExtensionBridgeStatus,
+  ChromeExtensionDirectoryOpenResult,
+  BrowserExtensionsPageOpenResult,
   ConnectRemoteRequest,
   FileApplicationInfo,
   FileApplicationTarget,
@@ -245,6 +249,7 @@ export type {
   SaveFileRequest,
   SaveFileResult,
   PrintPageToPdfResult,
+  MicrophoneAccessResetResult,
   MicrophoneAccessResult,
   MicrophoneSettingsTarget,
   CaptureBrowserGuestPageClip,
@@ -391,9 +396,15 @@ export * from "./marketingTouch.js";
 export * from "./rewardsEmbedded.js";
 export * from "./rewardsBridge.js";
 export * from "./session-debug.js";
-export { redactFeedbackText } from "./feedbackPrivacy.js";
+export {
+  isTokenCountKeyName,
+  redactDiagnosticLogText,
+  redactFeedbackText,
+  sanitizeSensitiveLogChunk,
+} from "./feedback-privacy/index.js";
 export { API_KEY_USAGE_SCENE, type ApiKeyCreationUsageScene } from "./api-key-usage-scene.js";
 export {
+  isProjectTokenTransportFailureCode,
   projectAccessTokenFingerprint,
   projectAccessTokenRetryAfterMs,
   ProjectAccessTokenError,

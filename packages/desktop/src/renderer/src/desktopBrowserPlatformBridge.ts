@@ -11,6 +11,7 @@ type DesktopBrowserPlatformBridge = Pick<
   | "onBrowserViewSuspend"
   | "onBrowserViewRestore"
   | "browserViewLoadUrl"
+  | "resolveBrowserPreviewSource"
   | "browserViewAttachGuest"
   | "browserViewDetachGuest"
   | "browserViewCloseTab"
@@ -22,6 +23,10 @@ type DesktopBrowserPlatformBridge = Pick<
   | "browserViewUpdateViewport"
   | "importChromeBrowserData"
   | "clearEmbeddedBrowserData"
+  | "getChromeExtensionBridgeStatus"
+  | "onChromeExtensionBridgeStatusChanged"
+  | "openChromeExtensionDirectory"
+  | "openBrowserExtensionsPage"
   | "getPathForFile"
   | "saveFile"
   | "printPageToPdf"
@@ -39,9 +44,12 @@ export const desktopBrowserPlatformBridge = {
   printPageToPdf: window.zcode.printPageToPdf ? () => window.zcode.printPageToPdf!() : undefined,
   // 与 printPageToPdf 一样按 preload 是否提供决定能力是否存在，UI 据此决定是否显示语音输入。
   microphone:
-    window.zcode.ensureMicrophoneAccess && window.zcode.openMicrophoneSettings
+    window.zcode.ensureMicrophoneAccess &&
+    window.zcode.resetMicrophoneAccess &&
+    window.zcode.openMicrophoneSettings
       ? {
           ensureAccess: () => window.zcode.ensureMicrophoneAccess!(),
+          resetAccess: () => window.zcode.resetMicrophoneAccess!(),
           openSettings: (target) => window.zcode.openMicrophoneSettings!(target),
         }
       : undefined,
@@ -60,6 +68,9 @@ export const desktopBrowserPlatformBridge = {
   onBrowserViewSuspend: (handler) => window.zcode.onBrowserViewSuspend?.(handler) ?? (() => {}),
   onBrowserViewRestore: (handler) => window.zcode.onBrowserViewRestore?.(handler) ?? (() => {}),
   browserViewLoadUrl: (payload) => window.zcode.browserViewLoadUrl!(payload),
+  // 旧 preload 没有该通道时按「还原不了」处理：特权动作不执行，不退回到按页面地址解码。
+  resolveBrowserPreviewSource: (url) =>
+    window.zcode.resolveBrowserPreviewSource?.(url) ?? Promise.resolve(null),
   browserViewAttachGuest: (payload) =>
     window.zcode.browserViewAttachGuest?.(payload) ??
     Promise.resolve({ ok: false, reason: "not-found", recoveryRequested: false }),
@@ -95,4 +106,17 @@ export const desktopBrowserPlatformBridge = {
   clearEmbeddedBrowserData: (mode) =>
     window.zcode.clearEmbeddedBrowserData?.(mode) ??
     Promise.resolve({ success: false, error: "unsupported" }),
+  // 与 printPageToPdf 相同：按 preload 是否提供决定能力是否存在，设置页据此决定是否渲染 Chrome 扩展分区。
+  getChromeExtensionBridgeStatus: window.zcode.getChromeExtensionBridgeStatus
+    ? () => window.zcode.getChromeExtensionBridgeStatus!()
+    : undefined,
+  onChromeExtensionBridgeStatusChanged: window.zcode.onChromeExtensionBridgeStatusChanged
+    ? (callback) => window.zcode.onChromeExtensionBridgeStatusChanged!(callback)
+    : undefined,
+  openChromeExtensionDirectory: window.zcode.openChromeExtensionDirectory
+    ? () => window.zcode.openChromeExtensionDirectory!()
+    : undefined,
+  openBrowserExtensionsPage: window.zcode.openBrowserExtensionsPage
+    ? (browser) => window.zcode.openBrowserExtensionsPage!(browser)
+    : undefined,
 } satisfies DesktopBrowserPlatformBridge;

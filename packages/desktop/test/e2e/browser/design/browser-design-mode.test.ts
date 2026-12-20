@@ -1,10 +1,11 @@
 import { chmod, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import type { Server } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Key } from "webdriverio";
 import {
+  TID_BROWSER_ADDRESS_INPUT,
   TID_BROWSER_DESIGN_INSPECTOR,
   TID_BROWSER_DESIGN_PANEL_BUTTON,
   TID_BROWSER_DESIGN_SLIDE_COUNTER,
@@ -13,8 +14,8 @@ import {
   TID_BROWSER_DESIGN_TOOLBAR,
   TID_BROWSER_ELEMENT_PICKER_BUTTON,
   TID_BROWSER_REFRESH_BUTTON,
+  TID_BROWSER_WEBVIEW,
   TID_SIDE_PANE_FULL_VIEW_HOST,
-  TID_SIDE_PANE_FULL_VIEW_TOGGLE,
   TID_WEB_ELEMENT_CONTEXT_CHIP,
 } from "@zcode/shared/test-ids";
 import { clearAppData, clickTestIdByDom } from "#e2e/helpers/desktop-app";
@@ -132,7 +133,7 @@ describe("BU-E2E-021：内置浏览器设计工具", () => {
 
   // 首发后界面在新任务里，它的浏览器会常驻（隐藏）：在这里关掉，后面用例的 $() 才不会拿到它的元素
   afterEach(async () => {
-    // 先在还开着的（完整视图的浮动）输入框里删掉引用，再关 tab：关掉后那份引用就看不到、删不着了
+    // 先在还开着的输入框里删掉引用，再关 tab：关掉后那份引用就看不到、删不着了
     await clearElementTokens().catch(() => undefined);
     await closeBrowserTabs().catch(() => undefined);
   });
@@ -185,17 +186,13 @@ describe("BU-E2E-021：内置浏览器设计工具", () => {
     // 点 #cta：属性面板打开，输入框出现 1 个元素引用 + element-1.png
     await selectGuestElement(fixtureOrigin, "#cta");
     await waitForElementTokens(1, "点选后输入框没有出现元素引用");
-    // 设计面板只在完整视图里出：半屏选中元素自动进完整视图；退出后面板收起；再选元素又进入（!3450 SG-01）
-    await waitForFullView(true, "半屏选中元素后应自动进完整视图");
-    await clickTestIdByDom(TID_SIDE_PANE_FULL_VIEW_TOGGLE);
-    await waitForFullView(false, "点完整视图开关应退出完整视图");
+    // 选中元素不把对话挤成浮窗：留在半屏，面板在画布右侧打开（11-11 用户反馈）
     await $(`[data-testid="${TID_BROWSER_DESIGN_INSPECTOR}"]`).waitForDisplayed({
-      reverse: true,
       timeout: 10_000,
-      timeoutMsg: "退出完整视图后设计面板应收起",
+      timeoutMsg: "设计稿选中元素后应打开调整面板",
     });
-    await selectGuestElement(fixtureOrigin, "#cta");
-    await waitForFullView(true, "退出后再选元素应再次进完整视图");
+    await browser.pause(1_000);
+    await waitForFullView(false, "选中元素后不应进完整视图");
     await waitForReadyAttachment("element-1.png");
     // http 页面不是本机文件：面板写明不能直接写回
     await browser.waitUntil(
@@ -742,6 +739,54 @@ describe("BU-E2E-021：内置浏览器设计工具", () => {
     }
   });
 
+  // ZP-20261117-05：页面用 history.replaceState 把预览地址里的源目录改到目录外（同 origin，不重新加载）。
+  // 写回只认 main 验签还原的源文件：改写后的地址验签失败，面板只读，目录外同名文件一个字节都不动。
+  it("页面改写预览地址到目录外后面板只读，目录外同名文件不变", async function () {
+    this.timeout(120_000);
+    await prepareV4ConversationE2E();
+    await enableDesignPlugin();
+    // 全新 tab 起步：隐藏的旧 tab 不卸载 webview，下面按 testid 取 webview 时不能有第二个
+    await openFreshBrowserTab();
+    const sourceFile = join(localDir, "rewrite.html");
+    await writeFile(sourceFile, FIXTURE_HTML, "utf-8");
+    const outsideDir = await mkdtemp(join(tmpdir(), "zcode-e2e-design-outside-"));
+    try {
+      const outsideFile = join(outsideDir, "rewrite.html");
+      await writeFile(outsideFile, FIXTURE_HTML, "utf-8");
+      await navigateBrowser(pathToFileURL(sourceFile).href, "E2E design mode", LOCAL_GUEST_PREFIX);
+      const outsideRoot = encodeURIComponent(`${pathToFileURL(outsideDir).href}/`);
+      // 经当前 tab 的 webview 改写，之后按改写后的唯一地址找 guest
+      const forgedUrl = (await browser.execute(
+        async (testId, path) => {
+          const guest = document.querySelector(`[data-testid="${testId}"]`) as
+            | (HTMLElement & { executeJavaScript(code: string): Promise<unknown> })
+            | null;
+          if (!guest) throw new Error("Browser guest is missing");
+          return guest.executeJavaScript(
+            `history.replaceState(null, "", ${JSON.stringify(path)}); location.href`,
+          );
+        },
+        TID_BROWSER_WEBVIEW,
+        `/${outsideRoot}/rewrite.html`,
+      )) as string;
+      // 等宿主收到页内导航（地址栏换成目录外路径），再点选；否则点选会落在换页前的状态上
+      await browser.waitUntil(
+        async () =>
+          (await $(`[data-testid="${TID_BROWSER_ADDRESS_INPUT}"]`).getValue()).includes(
+            basename(outsideDir),
+          ),
+        { timeout: 10_000, timeoutMsg: "地址栏没有显示改写后的地址" },
+      );
+      await selectGuestElement(forgedUrl, "#title");
+      await waitForWritable("false", "改写地址后不应写回到目录外的同名文件");
+      if ((await readFile(outsideFile, "utf-8")) !== FIXTURE_HTML) {
+        throw new Error("目录外的文件不应被改动");
+      }
+    } finally {
+      await rm(outsideDir, { recursive: true, force: true });
+    }
+  });
+
   it("自写之后一起改了 CSS 照常刷新；带 text-transform 的元素改字按源码大小写写回", async function () {
     this.timeout(180_000);
     await prepareV4ConversationE2E();
@@ -919,7 +964,7 @@ describe("BU-E2E-021：内置浏览器设计工具", () => {
     await navigate(`${fixtureOrigin}/plain`, "E2E plain page");
     await browser.pause(1_000);
     const tokensBefore = await countElementTokens();
-    await selectGuestElement(fixtureOrigin, "#plain");
+    await selectGuestElement(fixtureOrigin, "#plain", { plainPage: true });
     await waitForElementTokens(tokensBefore + 1, "普通网页点选后元素应进输入框成 token");
     if ((await readDataCount(TID_WEB_ELEMENT_CONTEXT_CHIP)) !== null) {
       throw new Error("普通网页点选后不应再出原来的元素标签");
@@ -927,11 +972,12 @@ describe("BU-E2E-021：内置浏览器设计工具", () => {
     if (await $(`[data-testid="${TID_BROWSER_DESIGN_TOOLBAR}"]`).isExisting()) {
       throw new Error("普通网页不应出现设计工具行");
     }
-    await waitForWritable("false", "普通网页的调整面板应只读");
-    if (await $("[data-design-field=fontSize]").isEnabled()) {
-      throw new Error("普通网页的调整面板字段应不可编辑");
+    // 普通网页点选只为加进聊天：不进完整视图、不弹调整面板挡页面（11-11 用户反馈）
+    await browser.pause(1_000);
+    await waitForFullView(false, "普通网页点选后不应进完整视图");
+    if (await $(`[data-testid="${TID_BROWSER_DESIGN_INSPECTOR}"]`).isExisting()) {
+      throw new Error("普通网页点选后不应打开调整面板");
     }
-    await waitForFullView(true, "普通网页点选后同样进完整视图");
 
     // 点选开着换页：退出点选、面板收起，新页面不再拦截点击（!3548 CR-01）
     await navigate(fixtureUrl, "E2E design mode");
